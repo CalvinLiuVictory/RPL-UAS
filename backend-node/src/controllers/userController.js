@@ -201,6 +201,21 @@ export async function destroy(req, res, next) {
       throw new HttpError(404, 'User tidak ditemukan');
     }
 
+    if (Number(id) === Number(req.user.id)) {
+      throw new HttpError(422, 'Anda tidak dapat menghapus akun Anda sendiri.');
+    }
+
+    // Foreign keys cascade, so deleting a user with history would erase their tickets
+    const history = await db.query(
+      `SELECT 1 FROM pengaduans WHERE user_id = $1 OR teknisi_id = $1
+       UNION ALL SELECT 1 FROM maintenances WHERE teknisi_id = $1
+       LIMIT 1`,
+      [id]
+    );
+    if (history.rows.length > 0) {
+      throw new HttpError(422, 'User tidak dapat dihapus karena masih memiliki riwayat pengaduan atau maintenance.');
+    }
+
     await db.query('DELETE FROM users WHERE id = $1', [id]);
 
     return res.status(200).json({

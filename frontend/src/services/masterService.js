@@ -3,7 +3,8 @@ import api from './api';
 export const masterService = {
   // --- USERS CRUD ---
   getUsers: async (params) => {
-    const response = await api.get('/users', { params });
+    // shortcut: one big page instead of paging UI; add pagination if users can exceed 1000
+    const response = await api.get('/users', { params: { per_page: 1000, ...params } });
     // Jika response paginated dari Laravel (data.data), ambil array data-nya
     return response.data?.data ? response.data.data : response.data;
   },

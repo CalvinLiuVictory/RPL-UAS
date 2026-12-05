@@ -14,6 +14,11 @@ import * as dashboardController from '../controllers/dashboardController.js';
 
 const router = Router();
 
+// Non-numeric or out-of-range ids would reach Postgres and surface as 500
+router.param('id', (req, res, next, id) =>
+  /^[0-9]{1,18}$/.test(id) ? next() : res.status(404).json({ message: 'Not Found' })
+);
+
 // Middleware shortcuts
 const auth = [authMiddleware];
 const adminOnly = [authMiddleware, roleMiddleware('admin')];

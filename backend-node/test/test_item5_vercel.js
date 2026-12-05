@@ -3,11 +3,16 @@ import pg from 'pg';
 import dotenv from 'dotenv';
 dotenv.config();
 
+if (!process.env.DATABASE_URL) {
+  console.error('DATABASE_URL belum diatur. Isi di backend-node/.env sebelum menjalankan test ini.');
+  process.exit(1);
+}
+
 const FRONTEND_URL = 'https://rpl-uts.vercel.app';
 const API_BASE = process.env.API_URL || 'https://backend-node-weld.vercel.app/api';
 
 const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://postgres.pvzltsqlwiffzxjeaoaa:Benaya*357%23@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
+  connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false }
 });
 

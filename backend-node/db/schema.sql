@@ -5,6 +5,7 @@
 -- ====================================================
 
 -- Table: users
+CREATE SEQUENCE IF NOT EXISTS users_id_seq;
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT NOT NULL DEFAULT nextval('users_id_seq'::regclass),
   name CHARACTER VARYING(255) NOT NULL,
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 -- Table: gedungs
+CREATE SEQUENCE IF NOT EXISTS gedungs_id_seq;
 CREATE TABLE IF NOT EXISTS gedungs (
   id BIGINT NOT NULL DEFAULT nextval('gedungs_id_seq'::regclass),
   kode_gedung CHARACTER VARYING(255) NOT NULL,
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS gedungs (
 );
 
 -- Table: ruangans
+CREATE SEQUENCE IF NOT EXISTS ruangans_id_seq;
 CREATE TABLE IF NOT EXISTS ruangans (
   id BIGINT NOT NULL DEFAULT nextval('ruangans_id_seq'::regclass),
   gedung_id BIGINT NOT NULL,
@@ -40,6 +43,7 @@ CREATE TABLE IF NOT EXISTS ruangans (
 );
 
 -- Table: perangkats
+CREATE SEQUENCE IF NOT EXISTS perangkats_id_seq;
 CREATE TABLE IF NOT EXISTS perangkats (
   id BIGINT NOT NULL DEFAULT nextval('perangkats_id_seq'::regclass),
   ruangan_id BIGINT NOT NULL,
@@ -52,6 +56,7 @@ CREATE TABLE IF NOT EXISTS perangkats (
 );
 
 -- Table: pengaduans
+CREATE SEQUENCE IF NOT EXISTS pengaduans_id_seq;
 CREATE TABLE IF NOT EXISTS pengaduans (
   id BIGINT NOT NULL DEFAULT nextval('pengaduans_id_seq'::regclass),
   user_id BIGINT NOT NULL,
@@ -66,6 +71,7 @@ CREATE TABLE IF NOT EXISTS pengaduans (
 );
 
 -- Table: maintenances
+CREATE SEQUENCE IF NOT EXISTS maintenances_id_seq;
 CREATE TABLE IF NOT EXISTS maintenances (
   id BIGINT NOT NULL DEFAULT nextval('maintenances_id_seq'::regclass),
   perangkat_id BIGINT NOT NULL,
@@ -80,6 +86,7 @@ CREATE TABLE IF NOT EXISTS maintenances (
 );
 
 -- Table: personal_access_tokens
+CREATE SEQUENCE IF NOT EXISTS personal_access_tokens_id_seq;
 CREATE TABLE IF NOT EXISTS personal_access_tokens (
   id BIGINT NOT NULL DEFAULT nextval('personal_access_tokens_id_seq'::regclass),
   tokenable_type CHARACTER VARYING(255) NOT NULL,

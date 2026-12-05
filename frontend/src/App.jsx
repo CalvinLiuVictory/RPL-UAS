@@ -14,6 +14,7 @@ import authService from './services/authService.js'
 import complaintService from './services/complaintService.js'
 import masterService from './services/masterService.js'
 import dashboardService from './services/dashboardService.js'
+import { monthlyActivity, categoryShare, parsePriority } from './services/chartData.js'
 import './App.css'
 
 // Navigasi menu per role
@@ -66,20 +67,6 @@ function rolePage(role, allowedRoles, page) {
   const normAllowed = allowedRoles.map(normalizeRole)
   return normAllowed.includes(normRole) ? page : <Navigate to={`/${role}/dashboard`} replace />
 }
-
-// Data statis grafik visual
-const monthlyActivity = [
-  { month: 'Jan', created: 4, resolved: 3 },
-  { month: 'Feb', created: 7, resolved: 6 },
-  { month: 'Mar', created: 5, resolved: 5 },
-  { month: 'Apr', created: 9, resolved: 8 },
-  { month: 'May', created: 12, resolved: 10 },
-  { month: 'Jun', created: 8, resolved: 7 },
-  { month: 'Jul', created: 6, resolved: 6 },
-  { month: 'Aug', created: 11, resolved: 9 },
-  { month: 'Sep', created: 14, resolved: 12 },
-  { month: 'Oct', created: 10, resolved: 9 },
-]
 
 function App() {
   const [user, setUser] = useState(authService.getCurrentUser)
@@ -484,6 +471,7 @@ function Dashboard({ role, currentUser, onAction }) {
   const isTech = role === 'teknisi'
   const [stats, setStats] = useState(null)
   const [recentRows, setRecentRows] = useState([])
+  const [complaints, setComplaints] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -500,6 +488,7 @@ function Dashboard({ role, currentUser, onAction }) {
       }
       if (complaintsRes.status === 'fulfilled') {
         const raw = complaintsRes.value || []
+        setComplaints(raw)
         const formatted = raw.slice(0, 5).map(item => ({
           id: `REQ-${item.id}`,
           dbId: item.id,
@@ -507,7 +496,7 @@ function Dashboard({ role, currentUser, onAction }) {
           location: item.perangkat?.ruangan ? `${item.perangkat.ruangan.gedung?.nama_gedung || ''} · ${item.perangkat.ruangan.nama_ruangan || ''}` : 'Kampus',
           reporter: item.user?.name || 'Pelapor',
           assignee: item.teknisi?.name || 'Belum ditugaskan',
-          priority: 'Normal',
+          priority: parsePriority(item.deskripsi),
           status: item.status || 'Menunggu',
           updated: item.updated_at ? new Date(item.updated_at).toLocaleDateString('id-ID') : 'Hari ini',
         }))
@@ -544,6 +533,9 @@ function Dashboard({ role, currentUser, onAction }) {
       ['Total requests', String(stats?.my_complaints ?? 0), 'total', 'Riwayat pengaduan', Clock3, 'violet'],
     ]
   }, [isAdmin, isTech, stats])
+
+  const categories = categoryShare(complaints)
+  const categoryColors = ['#2563eb', '#f2a93b', '#8974e8', '#30b98a']
 
   return (
     <>
@@ -586,7 +578,7 @@ function Dashboard({ role, currentUser, onAction }) {
           </div>
           <div className="chart-wrap">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={monthlyActivity} margin={{ top: 10, right: 8, bottom: 0, left: -20 }}>
+              <AreaChart data={monthlyActivity(complaints)} margin={{ top: 10, right: 8, bottom: 0, left: -20 }}>
                 <defs>
                   <linearGradient id="createdFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#2563eb" stopOpacity={0.17} />
@@ -599,7 +591,7 @@ function Dashboard({ role, currentUser, onAction }) {
                 </defs>
                 <CartesianGrid vertical={false} stroke="#edf0f5" strokeDasharray="3 4" />
                 <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: '#99a3b3', fontSize: 10 }} dy={8} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#99a3b3', fontSize: 10 }} />
+                <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: '#99a3b3', fontSize: 10 }} />
                 <Tooltip content={<ChartTooltip />} />
                 <Area type="monotone" dataKey="created" name="Masuk" stroke="#2563eb" strokeWidth={2.5} fill="url(#createdFill)" />
                 <Area type="monotone" dataKey="resolved" name="Selesai" stroke="#35b88a" strokeWidth={2.5} fill="url(#resolvedFill)" />
@@ -620,19 +612,15 @@ function Dashboard({ role, currentUser, onAction }) {
             </div>
           </div>
           <div className="space-y-[17px]">
-            {[
-              ['HVAC & Pendingin Ruangan', 40, '#2563eb'],
-              ['Kelistrikan & Daya', 25, '#f2a93b'],
-              ['Jaringan Komputer & IoT', 20, '#8974e8'],
-              ['Fasilitas Umum & Sanitasi', 15, '#30b98a'],
-            ].map(([label, value, color]) => (
+            {!loading && !categories.length && <p className="text-[11px] text-slate-400">Belum ada pengaduan.</p>}
+            {categories.map(([label, value], index) => (
               <div key={label}>
                 <div className="mb-1.5 flex justify-between text-[11px]">
                   <span className="font-medium text-slate-600">{label}</span>
                   <span className="font-bold text-slate-700">{value}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full" style={{ width: `${value}%`, backgroundColor: color }} />
+                  <div className="h-full rounded-full" style={{ width: `${value}%`, backgroundColor: categoryColors[index % categoryColors.length] }} />
                 </div>
               </div>
             ))}
@@ -1163,7 +1151,7 @@ function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNo
             location: locationStr,
             reporter: item.user?.name || 'Pelapor',
             assignee: item.teknisi?.name || 'Belum ditugaskan',
-            priority: 'Normal',
+            priority: parsePriority(item.deskripsi),
             status: item.status || 'Menunggu',
             updated: dateStr,
             raw: item,
@@ -1332,7 +1320,7 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
         action={
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={() => navigate(`/${role}/complaints`)}>Kembali</Button>
-            {role === 'admin' && (
+            {role === 'admin' && complaint.status !== 'Selesai' && (
               <Button onClick={() => setAssignModal(true)} icon={UserCheck}>Assign Teknisi</Button>
             )}
             {(role === 'teknisi' || role === 'admin') && (

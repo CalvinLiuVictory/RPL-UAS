@@ -42,6 +42,10 @@ async function dumpSchema() {
     );
     const pkCols = pkQuery.rows.map(r => r.column_name);
 
+    for (const c of cols.rows) {
+      const seq = c.column_default?.match(/^nextval\('([^']+)'/)?.[1];
+      if (seq) sql += `CREATE SEQUENCE IF NOT EXISTS ${seq};\n`;
+    }
     sql += `-- Table: ${t}\n`;
     sql += `CREATE TABLE IF NOT EXISTS ${t} (\n`;
     const colDefs = cols.rows.map(c => {

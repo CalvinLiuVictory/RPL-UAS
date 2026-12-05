@@ -235,6 +235,10 @@ export async function assignTeknisi(req, res, next) {
       throw new HttpError(404, 'Pengaduan tidak ditemukan');
     }
 
+    if (checkComplaint.rows[0].status === 'Selesai') {
+      throw new HttpError(422, 'Pengaduan yang sudah selesai tidak dapat ditugaskan ulang.');
+    }
+
     await db.query(
       `UPDATE pengaduans
        SET teknisi_id = $1, status = 'Diproses', updated_at = NOW()
