@@ -6,6 +6,15 @@ const storePengaduanSchema = z.object({
   perangkat_id: z.union([z.number(), z.string()]).transform(val => Number(val)),
   deskripsi: z.string({ required_error: 'The deskripsi field is required.' })
     .min(1, 'The deskripsi field is required.'),
+  kategori: z.string().max(100).nullish(),
+  prioritas: z.enum(['Normal', 'High', 'Urgent'], {
+    errorMap: () => ({ message: 'The selected prioritas is invalid.' }),
+  }).nullish(),
+  // Only raster images: SVG can carry scripts
+  foto: z.string()
+    .max(1_500_000, 'Foto terlalu besar (maksimal sekitar 1 MB).')
+    .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/, 'Foto harus berupa gambar JPG, PNG, atau WEBP.')
+    .nullish(),
 });
 
 const assignTeknisiSchema = z.object({
@@ -24,9 +33,28 @@ const updateStatusSchema = z.object({
   catatan_teknisi: z.string().nullable().optional(),
 });
 
-function getFullPengaduanQuery(whereClause = '', orderBy = 'p.id DESC') {
+// Derived device status: active complaint -> Rusak, else scheduled maintenance -> Maintenance, else Bagus
+async function refreshDeviceStatus(client, perangkatId, excludeComplaintId = null) {
+  const activeComplaints = await client.query(
+    `SELECT id FROM pengaduans
+     WHERE perangkat_id = $1 AND ($2::bigint IS NULL OR id <> $2) AND status IN ('Menunggu', 'Diproses')`,
+    [perangkatId, excludeComplaintId]
+  );
+  const activeMaintenances = await client.query(
+    `SELECT id FROM maintenances WHERE perangkat_id = $1 AND status = 'Terjadwal'`,
+    [perangkatId]
+  );
+  let status = 'Bagus';
+  if (activeComplaints.rows.length > 0) status = 'Rusak';
+  else if (activeMaintenances.rows.length > 0) status = 'Maintenance';
+  await client.query('UPDATE perangkats SET status = $1, updated_at = NOW() WHERE id = $2', [status, perangkatId]);
+}
+
+// The photo is a large base64 string, so only the detail view asks for it
+function getFullPengaduanQuery(whereClause = '', orderBy = 'p.id DESC', withFoto = false) {
   return `
     SELECT p.id, p.user_id, p.perangkat_id, p.deskripsi, p.status, p.teknisi_id, p.catatan_teknisi,
+           p.kategori, p.prioritas${withFoto ? ', p.foto' : ''},
            p.created_at, p.updated_at,
            CASE
              WHEN u.id IS NOT NULL THEN
@@ -139,7 +167,7 @@ export async function show(req, res, next) {
       params.push(user.id);
     }
 
-    const queryStr = getFullPengaduanQuery(whereClause);
+    const queryStr = getFullPengaduanQuery(whereClause, 'p.id DESC', true);
     const result = await db.query(queryStr, params);
 
     if (result.rows.length === 0) {
@@ -179,10 +207,17 @@ export async function store(req, res, next) {
     await client.query('BEGIN');
 
     const insertResult = await client.query(
-      `INSERT INTO pengaduans (user_id, perangkat_id, deskripsi, status, created_at, updated_at)
-       VALUES ($1, $2, $3, 'Menunggu', NOW(), NOW())
-       RETURNING id, user_id, perangkat_id, deskripsi, status, teknisi_id, catatan_teknisi, created_at, updated_at`,
-      [req.user.id, validated.perangkat_id, validated.deskripsi]
+      `INSERT INTO pengaduans (user_id, perangkat_id, deskripsi, kategori, prioritas, foto, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'Menunggu', NOW(), NOW())
+       RETURNING id, user_id, perangkat_id, deskripsi, kategori, prioritas, status, teknisi_id, catatan_teknisi, created_at, updated_at`,
+      [
+        req.user.id,
+        validated.perangkat_id,
+        validated.deskripsi,
+        validated.kategori || null,
+        validated.prioritas || null,
+        validated.foto || null,
+      ]
     );
 
     // Otomatis ubah status perangkat menjadi 'Rusak'
@@ -234,9 +269,8 @@ export async function assignTeknisi(req, res, next) {
     if (checkComplaint.rows.length === 0) {
       throw new HttpError(404, 'Pengaduan tidak ditemukan');
     }
-
     if (checkComplaint.rows[0].status === 'Selesai') {
-      throw new HttpError(422, 'Pengaduan yang sudah selesai tidak dapat ditugaskan ulang.');
+      throw new HttpError(422, 'Pengaduan yang sudah Selesai tidak dapat ditugaskan ulang.');
     }
 
     await db.query(
@@ -275,8 +309,14 @@ export async function pemeriksaan(req, res, next) {
     if (checkRes.rows.length === 0) {
       throw new HttpError(404, 'Pengaduan tidak ditemukan');
     }
+    if (checkRes.rows[0].status === 'Selesai') {
+      throw new HttpError(422, 'Pengaduan yang sudah Selesai tidak dapat dibuka kembali melalui pemeriksaan.');
+    }
 
-    const newNotes = `[Pemeriksaan]: ${validated.catatan_teknisi}`;
+    const currentNotes = checkRes.rows[0].catatan_teknisi || '';
+    const newNotes = currentNotes.length > 0
+      ? `${currentNotes}\n[Pemeriksaan]: ${validated.catatan_teknisi}`
+      : `[Pemeriksaan]: ${validated.catatan_teknisi}`;
 
     const updateRes = await db.query(
       `UPDATE pengaduans
@@ -312,6 +352,9 @@ export async function catatPerbaikan(req, res, next) {
     const checkRes = await db.query(checkQuery, params);
     if (checkRes.rows.length === 0) {
       throw new HttpError(404, 'Pengaduan tidak ditemukan');
+    }
+    if (checkRes.rows[0].status === 'Selesai') {
+      throw new HttpError(422, 'Pengaduan yang Selesai tidak dapat ditambah catatan perbaikan.');
     }
 
     const currentNotes = checkRes.rows[0].catatan_teknisi || '';
@@ -360,18 +403,26 @@ export async function updateStatus(req, res, next) {
     const currentStatus = currentComplaint.status;
     const newStatus = validated.status;
 
-    // Guardrail 1: Status Selesai tidak boleh dibuka kembali kecuali oleh Admin
-    if (currentStatus === 'Selesai' && newStatus !== 'Selesai' && user.role !== 'admin') {
+    // Guardrail 1: Pengaduan Selesai hanya boleh diubah (status maupun catatan) oleh Admin
+    if (currentStatus === 'Selesai' && user.role !== 'admin') {
       return res.status(422).json({
         message: 'Komplain yang sudah selesai tidak dapat diubah kembali kecuali oleh Admin.',
       });
     }
 
-    // Guardrail 2: Larang loncat status dari Menunggu langsung ke Selesai
+    // Guardrail 2: Larang loncat status dari Menunggu langsung ke Selesai.
+    // Satu pengecualian: Admin boleh menutup laporan tidak valid, asal alasannya dicatat.
     if (currentStatus === 'Menunggu' && newStatus === 'Selesai') {
-      return res.status(422).json({
-        message: 'Pengaduan tidak dapat langsung diselesaikan dari status Menunggu.',
-      });
+      if (user.role !== 'admin') {
+        return res.status(422).json({
+          message: 'Pengaduan tidak dapat langsung diselesaikan dari status Menunggu.',
+        });
+      }
+      if (!validated.catatan_teknisi?.trim()) {
+        throw validationError({
+          catatan_teknisi: ['Catatan wajib diisi untuk menutup pengaduan yang belum diproses.'],
+        });
+      }
     }
 
     await client.query('BEGIN');
@@ -391,34 +442,15 @@ export async function updateStatus(req, res, next) {
 
     await client.query(updateQuery, updateParams);
 
-    // Status perangkat update:
-    // Saat Selesai, perangkat kembali Bagus HANYA jika:
-    // 1. Tidak ada komplain aktif lain pada perangkat itu
-    // 2. Tidak ada jadwal maintenance aktif (status 'Terjadwal') pada perangkat itu
-    if (newStatus === 'Selesai') {
-      const otherActiveComplaints = await client.query(
-        `SELECT id FROM pengaduans
-         WHERE perangkat_id = $1 AND id != $2 AND status IN ('Menunggu', 'Diproses')`,
-        [currentComplaint.perangkat_id, id]
-      );
-
-      const activeMaintenances = await client.query(
-        `SELECT id FROM maintenances
-         WHERE perangkat_id = $1 AND status = 'Terjadwal'`,
-        [currentComplaint.perangkat_id]
-      );
-
-      if (otherActiveComplaints.rows.length === 0 && activeMaintenances.rows.length === 0) {
-        await client.query('UPDATE perangkats SET status = $1, updated_at = NOW() WHERE id = $2', [
-          'Bagus',
-          currentComplaint.perangkat_id,
-        ]);
-      }
-    } else if (newStatus === 'Diproses') {
+    // Status perangkat: tiket aktif -> Rusak; tiket ditutup (Selesai) dan tidak ada
+    // komplain aktif lain -> Maintenance bila ada jadwal 'Terjadwal', selain itu Bagus
+    if (newStatus === 'Diproses' || newStatus === 'Menunggu') {
       await client.query('UPDATE perangkats SET status = $1, updated_at = NOW() WHERE id = $2', [
         'Rusak',
         currentComplaint.perangkat_id,
       ]);
+    } else {
+      await refreshDeviceStatus(client, currentComplaint.perangkat_id, id);
     }
 
     await client.query('COMMIT');
@@ -429,6 +461,43 @@ export async function updateStatus(req, res, next) {
       message: 'Status pengaduan berhasil diperbarui',
       data: freshResult.rows[0],
     });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    // Reopening collides with the partial unique index on active complaints
+    if (err.code === '23505') {
+      return res.status(422).json({
+        message: 'Pengaduan tidak dapat dibuka kembali: pelapor sudah memiliki pengaduan aktif untuk perangkat ini.',
+      });
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
+// Pelapor boleh membatalkan pengaduannya sendiri selama belum ditangani; barisnya dihapus
+export async function batalkan(req, res, next) {
+  const client = await db.getClient();
+  try {
+    const { id } = req.params;
+    await client.query('BEGIN');
+
+    const found = await client.query(
+      'SELECT id, perangkat_id, status FROM pengaduans WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [id, req.user.id]
+    );
+    if (found.rows.length === 0) {
+      throw new HttpError(404, 'Pengaduan tidak ditemukan');
+    }
+    if (found.rows[0].status !== 'Menunggu') {
+      throw new HttpError(422, 'Hanya pengaduan berstatus Menunggu yang dapat dibatalkan.');
+    }
+
+    await client.query('DELETE FROM pengaduans WHERE id = $1', [id]);
+    await refreshDeviceStatus(client, found.rows[0].perangkat_id);
+
+    await client.query('COMMIT');
+    return res.status(200).json({ message: 'Pengaduan berhasil dibatalkan' });
   } catch (err) {
     await client.query('ROLLBACK');
     next(err);

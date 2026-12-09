@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import db from '../db.js';
-import { HttpError } from '../utils/errors.js';
+import { HttpError, validationError } from '../utils/errors.js';
 import { recordFailedLogin, resetLoginAttempts } from '../middleware/rateLimit.js';
 
 const loginSchema = z.object({
@@ -11,6 +11,13 @@ const loginSchema = z.object({
     .email('Format email tidak valid (contoh: user@campuscare.com).'),
   password: z.string({ required_error: 'The password field is required.' })
     .min(1, 'The password field is required.'),
+});
+
+const gantiPasswordSchema = z.object({
+  password_lama: z.string({ required_error: 'The password lama field is required.' })
+    .min(1, 'The password lama field is required.'),
+  password_baru: z.string({ required_error: 'The password baru field is required.' })
+    .min(8, 'The password baru field must be at least 8 characters.'),
 });
 
 export async function login(req, res, next) {
@@ -88,6 +95,31 @@ export async function me(req, res, next) {
       message: 'Detail profil user',
       user: req.user,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function gantiPassword(req, res, next) {
+  try {
+    const validated = gantiPasswordSchema.parse(req.body);
+
+    const result = await db.query('SELECT password FROM users WHERE id = $1', [req.user.id]);
+    if (!bcrypt.compareSync(validated.password_lama, result.rows[0].password)) {
+      throw validationError({ password_lama: ['Password lama salah.'] });
+    }
+
+    await db.query('UPDATE users SET password = $1, updated_at = NOW() WHERE id = $2', [
+      bcrypt.hashSync(validated.password_baru, 12),
+      req.user.id,
+    ]);
+    // Sign out every other session; the current one stays valid
+    await db.query('DELETE FROM personal_access_tokens WHERE tokenable_id = $1 AND id <> $2', [
+      req.user.id,
+      req.tokenRecord.id,
+    ]);
+
+    return res.status(200).json({ message: 'Password berhasil diganti' });
   } catch (err) {
     next(err);
   }

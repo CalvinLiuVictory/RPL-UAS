@@ -62,6 +62,10 @@ export const masterService = {
     const response = await api.get('/perangkats');
     return Array.isArray(response.data) ? response.data : (response.data?.data || []);
   },
+  getDevice: async (id) => {
+    const response = await api.get(`/perangkats/${id}`);
+    return response.data;
+  },
   createDevice: async (data) => {
     const response = await api.post('/perangkats', data);
     return response.data;

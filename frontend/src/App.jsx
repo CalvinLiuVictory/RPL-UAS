@@ -1,11 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
-  Activity, AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Building2,
-  CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3,
-  ClipboardCheck, DoorOpen, Download, Eye, EyeOff, FileBarChart2, Filter, Hammer,
-  LayoutDashboard, LifeBuoy, ListFilter, Lock, LogOut, Mail, Menu, MoreHorizontal, Plus,
-  Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, UserCheck, Users, Wrench, X
+  Activity, AlertCircle, ArrowRight, Building2, CalendarDays, CheckCircle2, ChevronRight, Clock3, ClipboardCheck, DoorOpen, Download, Eye, EyeOff, FileBarChart2, Hammer, LayoutDashboard, LifeBuoy, Lock, LogOut, Mail, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Trash2, UserCheck, Users, Wrench
 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge, Button, EmptyState, Modal, PageHeading, Panel, SelectField, TextField } from './components/UI.jsx'
@@ -14,7 +10,8 @@ import authService from './services/authService.js'
 import complaintService from './services/complaintService.js'
 import masterService from './services/masterService.js'
 import dashboardService from './services/dashboardService.js'
-import { monthlyActivity, categoryShare, parsePriority } from './services/chartData.js'
+import { monthlyActivity, categoryShare, categoryOf, priorityOf } from './services/chartData.js'
+import { matchesQuery } from './services/matchesQuery.js'
 import './App.css'
 
 // Navigasi menu per role
@@ -22,11 +19,11 @@ const roleNavigation = {
   admin: [
     { label: 'Overview', items: [['Dashboard', '/admin/dashboard', LayoutDashboard]] },
     { label: 'Campus directory', items: [['Users', '/admin/users', Users], ['Buildings', '/admin/buildings', Building2], ['Rooms', '/admin/rooms', DoorOpen], ['Devices', '/admin/devices', Settings2]] },
-    { label: 'Operations', items: [['Complaints', '/admin/complaints', LifeBuoy], ['Reports', '/admin/reports', FileBarChart2]] },
+    { label: 'Operations', items: [['Complaints', '/admin/complaints', LifeBuoy], ['Maintenance', '/admin/maintenance', Wrench], ['Reports', '/admin/reports', FileBarChart2]] },
   ],
   teknisi: [
     { label: 'Workspace', items: [['Dashboard', '/teknisi/dashboard', LayoutDashboard], ['Service tasks', '/teknisi/service-tasks', ClipboardCheck]] },
-    { label: 'Field work', items: [['Repair queue', '/teknisi/repair', Hammer], ['Task history', '/teknisi/task-history', Clock3]] },
+    { label: 'Field work', items: [['Repair queue', '/teknisi/repair', Hammer], ['Maintenance', '/teknisi/maintenance', Wrench], ['Task history', '/teknisi/task-history', Clock3]] },
   ],
   technician: [
     { label: 'Workspace', items: [['Dashboard', '/technician/dashboard', LayoutDashboard], ['Service tasks', '/technician/service-tasks', ClipboardCheck]] },
@@ -37,9 +34,12 @@ const roleNavigation = {
   ],
 }
 
+const CATEGORIES = ['IT & AV equipment', 'HVAC & ventilation', 'Electrical', 'Plumbing', 'Cleaning', 'Other']
+const PRIORITIES = ['Normal', 'High', 'Urgent']
+
 const roleNames = { admin: 'Administrator', teknisi: 'Technician', technician: 'Technician', user: 'Reporter' }
 
-export function formatWIB(dateStr) {
+function formatWIB(dateStr) {
   if (!dateStr) return '-'
   try {
     const d = new Date(dateStr)
@@ -157,21 +157,15 @@ function LoginPage({ onLogin }) {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  // Cleared on submit, not on mount: the 401 redirect reloads the page after this has already rendered once
+  const [notice, setNotice] = useState(() => sessionStorage.getItem('auth_notice') || '')
   const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    const savedNotice = sessionStorage.getItem('auth_notice')
-    if (savedNotice) {
-      setNotice(savedNotice)
-      sessionStorage.removeItem('auth_notice')
-    }
-  }, [])
 
   const submit = async (event) => {
     event.preventDefault()
     setError('')
     setNotice('')
+    sessionStorage.removeItem('auth_notice')
     setLoading(true)
 
     try {
@@ -318,12 +312,62 @@ function LoginPage({ onLogin }) {
   )
 }
 
+function ChangePasswordModal({ open, onClose, onNotify }) {
+  const empty = { lama: '', baru: '', ulang: '' }
+  const [form, setForm] = useState(empty)
+  const [errorMsg, setErrorMsg] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const close = () => { setForm(empty); setErrorMsg(''); onClose() }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (form.baru !== form.ulang) {
+      setErrorMsg('Konfirmasi password baru tidak sama.')
+      return
+    }
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      await authService.changePassword(form.lama, form.baru)
+      onNotify('Password berhasil diganti. Sesi di perangkat lain otomatis keluar.')
+      close()
+    } catch (err) {
+      const errors = err.response?.data?.errors
+      setErrorMsg(errors?.password_lama?.[0] || errors?.password_baru?.[0] || err.response?.data?.message || 'Gagal mengganti password.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Modal open={open} title="Ganti Password" onClose={close}>
+      <form onSubmit={submit} className="space-y-4">
+        {errorMsg && (
+          <div className="flex items-center gap-2 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+            <AlertCircle size={16} />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+        <TextField label="Password Lama" type="password" autoComplete="current-password" value={form.lama} onChange={e => setForm({ ...form, lama: e.target.value })} required />
+        <TextField label="Password Baru (Min. 8 karakter)" type="password" autoComplete="new-password" minLength={8} value={form.baru} onChange={e => setForm({ ...form, baru: e.target.value })} required />
+        <TextField label="Ulangi Password Baru" type="password" autoComplete="new-password" value={form.ulang} onChange={e => setForm({ ...form, ulang: e.target.value })} required />
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="secondary" type="button" onClick={close}>Batal</Button>
+          <Button type="submit" disabled={submitting}>{submitting ? 'Menyimpan...' : 'Simpan Password'}</Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 function Workspace({ user, onLogout, activeRole, routeRole }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
+  const [passwordOpen, setPasswordOpen] = useState(false)
 
   const navKey = roleNavigation[activeRole] ? activeRole : 'user'
   const navGroups = roleNavigation[navKey] || []
@@ -397,7 +441,10 @@ function Workspace({ user, onLogout, activeRole, routeRole }) {
       </aside>
 
       <main className="main-area flex min-h-screen flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center justify-end border-b border-[#e9edf4] bg-white px-4 sm:px-7">
+        <div className="flex h-10 shrink-0 items-center justify-end gap-5 border-b border-[#e9edf4] bg-white px-4 sm:px-7">
+          <button type="button" onClick={() => setPasswordOpen(true)} className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 hover:text-blue-600 transition-colors">
+            <Lock size={15} /> Ganti password
+          </button>
           <button type="button" onClick={onLogout} className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 hover:text-rose-600 transition-colors">
             <LogOut size={15} /> Sign out
           </button>
@@ -438,23 +485,26 @@ function Workspace({ user, onLogout, activeRole, routeRole }) {
             <Route path="devices" element={rolePage(activeRole, ['admin'], <DirectoryDevices query={query} onNotify={notify} />)} />
 
             {/* Complaints Management */}
-            <Route path="complaints" element={<ComplaintsPage role={activeRole} currentUser={user} query={query} onNotify={notify} onAdd={activeRole === 'user' ? () => navigate(`${rolePrefix}/create-complaint`) : undefined} />} />
-            <Route path="complaints/:id" element={<ComplaintDetail role={activeRole} currentUser={user} onNotify={notify} />} />
+            <Route path="complaints" element={<ComplaintsPage role={activeRole} query={query} onNotify={notify} onAdd={activeRole === 'user' ? () => navigate(`${rolePrefix}/create-complaint`) : undefined} />} />
+            <Route path="complaints/:id" element={<ComplaintDetail role={activeRole} onNotify={notify} />} />
 
             {/* Technician tasks */}
-            <Route path="service-tasks" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} currentUser={user} query={query} onNotify={notify} customTitle="Service tasks" customSubtitle="Assigned maintenance and repair tasks." />)} />
-            <Route path="repair" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} currentUser={user} query={query} onNotify={notify} customTitle="Repair queue" customSubtitle="Active tasks being repaired." filterStatus="Diproses" />)} />
-            <Route path="task-history" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} currentUser={user} query={query} onNotify={notify} history customTitle="Task history" customSubtitle="Completed service work." />)} />
+            <Route path="service-tasks" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} query={query} onNotify={notify} customTitle="Service tasks" customSubtitle="Assigned maintenance and repair tasks." />)} />
+            <Route path="repair" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} query={query} onNotify={notify} customTitle="Repair queue" customSubtitle="Active tasks being repaired." filterStatus="Diproses" />)} />
+            <Route path="task-history" element={rolePage(activeRole, ['teknisi'], <ComplaintsPage role={activeRole} query={query} onNotify={notify} history customTitle="Task history" customSubtitle="Completed service work." />)} />
 
             {/* User create & history */}
             <Route path="create-complaint" element={rolePage(activeRole, ['user'], <CreateComplaint onCreated={() => { notify('Pengaduan berhasil dibuat!'); navigate(`${rolePrefix}/complaints`) }} />)} />
-            <Route path="history" element={rolePage(activeRole, ['admin', 'user'], <ComplaintsPage role={activeRole} currentUser={user} query={query} history onNotify={notify} />)} />
+            <Route path="history" element={rolePage(activeRole, ['admin', 'user'], <ComplaintsPage role={activeRole} query={query} history onNotify={notify} />)} />
 
             <Route path="reports" element={rolePage(activeRole, ['admin'], <ReportsPage />)} />
+            <Route path="maintenance" element={rolePage(activeRole, ['admin', 'teknisi'], <MaintenancePage role={activeRole} query={query} onNotify={notify} />)} />
             <Route path="*" element={<Navigate to="dashboard" replace />} />
           </Routes>
         </div>
       </main>
+
+      <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} onNotify={notify} />
 
       {notice && (
         <div role="status" className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xl animate-bounce">
@@ -473,6 +523,8 @@ function Dashboard({ role, currentUser, onAction }) {
   const [recentRows, setRecentRows] = useState([])
   const [complaints, setComplaints] = useState([])
   const [loading, setLoading] = useState(true)
+  const [upcoming, setUpcoming] = useState([])
+  const [reminderOpen, setReminderOpen] = useState(false)
 
   useEffect(() => {
     let isMounted = true
@@ -481,7 +533,8 @@ function Dashboard({ role, currentUser, onAction }) {
     Promise.allSettled([
       dashboardService.getStats(),
       complaintService.getComplaints(),
-    ]).then(([statsRes, complaintsRes]) => {
+      role === 'user' ? Promise.resolve([]) : dashboardService.getUpcomingMaintenance(),
+    ]).then(([statsRes, complaintsRes, maintenanceRes]) => {
       if (!isMounted) return
       if (statsRes.status === 'fulfilled') {
         setStats(statsRes.value?.stats || {})
@@ -496,11 +549,16 @@ function Dashboard({ role, currentUser, onAction }) {
           location: item.perangkat?.ruangan ? `${item.perangkat.ruangan.gedung?.nama_gedung || ''} · ${item.perangkat.ruangan.nama_ruangan || ''}` : 'Kampus',
           reporter: item.user?.name || 'Pelapor',
           assignee: item.teknisi?.name || 'Belum ditugaskan',
-          priority: parsePriority(item.deskripsi),
+          priority: priorityOf(item),
           status: item.status || 'Menunggu',
           updated: item.updated_at ? new Date(item.updated_at).toLocaleDateString('id-ID') : 'Hari ini',
         }))
         setRecentRows(formatted)
+      }
+      if (maintenanceRes.status === 'fulfilled') {
+        const data = Array.isArray(maintenanceRes.value) ? maintenanceRes.value : []
+        setUpcoming(data)
+        if (data.length > 0) setReminderOpen(true)
       }
     }).finally(() => {
       if (isMounted) setLoading(false)
@@ -646,6 +704,21 @@ function Dashboard({ role, currentUser, onAction }) {
           <TaskTable rows={recentRows} showReporter={isAdmin} compact />
         )}
       </Panel>
+      <Modal open={reminderOpen} title="Pengingat Maintenance 7 Hari" onClose={() => setReminderOpen(false)}>
+        <div className="space-y-3">
+          {upcoming.map((item) => (
+            <div key={item.id} className="rounded-lg border border-amber-100 bg-amber-50/60 p-3">
+              <div className="text-xs font-bold text-slate-700">{item.nama_perangkat} ({item.kode_aset})</div>
+              <div className="mt-1 text-[11px] text-slate-500">
+                {new Date(item.tanggal_jadwal).toLocaleDateString('id-ID')} - {item.deskripsi_pekerjaan}
+              </div>
+            </div>
+          ))}
+          <div className="flex justify-end">
+            <Button onClick={() => setReminderOpen(false)}>Mengerti</Button>
+          </div>
+        </div>
+      </Modal>
     </>
   )
 }
@@ -675,6 +748,8 @@ function DirectoryUsers({ query, onNotify }) {
   const [formData, setFormData] = useState({ name: '', email: '', password: '', role: 'user' })
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editForm, setEditForm] = useState({ id: '', name: '', email: '', role: 'user', password: '' })
 
   const fetchUsers = () => {
     setLoading(true)
@@ -701,6 +776,25 @@ function DirectoryUsers({ query, onNotify }) {
     } finally {
       setSubmitting(false)
     }
+
+  }
+
+  const handleUpdate = async (e) => {
+    e.preventDefault()
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      const payload = { name: editForm.name, email: editForm.email, role: editForm.role }
+      if (editForm.password) payload.password = editForm.password
+      await masterService.updateUser(editForm.id, payload)
+      setEditOpen(false)
+      onNotify('Data user berhasil diperbarui!')
+      fetchUsers()
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Gagal memperbarui user.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const handleDelete = async (id, name) => {
@@ -714,7 +808,7 @@ function DirectoryUsers({ query, onNotify }) {
     }
   }
 
-  const filtered = rows.filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))
+  const filtered = rows.filter(r => matchesQuery(r, query))
 
   return (
     <>
@@ -745,6 +839,9 @@ function DirectoryUsers({ query, onNotify }) {
                     <td className="px-4 py-3.5 text-xs"><Badge value={row.role} /></td>
                     <td className="px-4 py-3.5 text-[11px] text-slate-400">{row.created_at ? new Date(row.created_at).toLocaleDateString('id-ID') : '-'}</td>
                     <td className="px-4 py-3.5 text-right">
+                      <button onClick={() => { setEditForm({ id: row.id, name: row.name, email: row.email, role: row.role, password: '' }); setErrorMsg(''); setEditOpen(true) }} title="Edit user" className="mr-2 rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600">
+                        <Settings2 size={15} />
+                      </button>
                       <button onClick={() => handleDelete(row.id, row.name)} title="Delete user" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
                         <Trash2 size={15} />
                       </button>
@@ -771,6 +868,19 @@ function DirectoryUsers({ query, onNotify }) {
           </div>
         </form>
       </Modal>
+      <Modal open={editOpen} title="Edit User" onClose={() => setEditOpen(false)}>
+        {errorMsg && <div className="mb-4 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">{errorMsg}</div>}
+        <form onSubmit={handleUpdate} className="space-y-4">
+          <TextField label="Nama Lengkap" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} required />
+          <TextField label="Email Kampus" type="email" value={editForm.email} onChange={e => setEditForm({ ...editForm, email: e.target.value })} required />
+          <TextField label="Password Baru (kosongkan jika tidak diubah)" type="password" value={editForm.password} onChange={e => setEditForm({ ...editForm, password: e.target.value })} />
+          <SelectField label="Role Akses" value={editForm.role} onChange={e => setEditForm({ ...editForm, role: e.target.value })} options={['admin', 'teknisi', 'user']} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Perubahan</Button>
+          </div>
+        </form>
+      </Modal>
     </>
   )
 }
@@ -782,6 +892,8 @@ function DirectoryBuildings({ query, onNotify }) {
   const [formData, setFormData] = useState({ kode_gedung: '', nama_gedung: '', keterangan: '' })
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editForm, setEditForm] = useState({ id: '', kode_gedung: '', nama_gedung: '', keterangan: '' })
 
   const fetchBuildings = () => {
     setLoading(true)
@@ -808,6 +920,27 @@ function DirectoryBuildings({ query, onNotify }) {
     } finally {
       setSubmitting(false)
     }
+
+  }
+
+  const handleUpdate = async (e) => {
+    e.preventDefault()
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      await masterService.updateBuilding(editForm.id, {
+        kode_gedung: editForm.kode_gedung,
+        nama_gedung: editForm.nama_gedung,
+        keterangan: editForm.keterangan,
+      })
+      setEditOpen(false)
+      onNotify('Data gedung berhasil diperbarui!')
+      fetchBuildings()
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Gagal memperbarui gedung.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const handleDelete = async (id, name) => {
@@ -821,7 +954,7 @@ function DirectoryBuildings({ query, onNotify }) {
     }
   }
 
-  const filtered = rows.filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))
+  const filtered = rows.filter(r => matchesQuery(r, query))
 
   return (
     <>
@@ -852,6 +985,9 @@ function DirectoryBuildings({ query, onNotify }) {
                     <td className="px-4 py-3.5 text-xs text-slate-500">{row.keterangan || '-'}</td>
                     <td className="px-4 py-3.5 text-xs font-bold text-slate-600">{row.ruangans?.length ?? row.ruangans_count ?? '-'} ruangan</td>
                     <td className="px-4 py-3.5 text-right">
+                      <button onClick={() => { setEditForm({ id: row.id, kode_gedung: row.kode_gedung, nama_gedung: row.nama_gedung, keterangan: row.keterangan || '' }); setErrorMsg(''); setEditOpen(true) }} title="Edit building" className="mr-2 rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600">
+                        <Settings2 size={15} />
+                      </button>
                       <button onClick={() => handleDelete(row.id, row.nama_gedung)} title="Delete building" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
                         <Trash2 size={15} />
                       </button>
@@ -877,6 +1013,18 @@ function DirectoryBuildings({ query, onNotify }) {
           </div>
         </form>
       </Modal>
+      <Modal open={editOpen} title="Edit Gedung" onClose={() => setEditOpen(false)}>
+        {errorMsg && <div className="mb-4 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">{errorMsg}</div>}
+        <form onSubmit={handleUpdate} className="space-y-4">
+          <TextField label="Kode Gedung" value={editForm.kode_gedung} onChange={e => setEditForm({ ...editForm, kode_gedung: e.target.value })} required />
+          <TextField label="Nama Gedung" value={editForm.nama_gedung} onChange={e => setEditForm({ ...editForm, nama_gedung: e.target.value })} required />
+          <TextField label="Keterangan" value={editForm.keterangan} onChange={e => setEditForm({ ...editForm, keterangan: e.target.value })} multiline />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Perubahan</Button>
+          </div>
+        </form>
+      </Modal>
     </>
   )
 }
@@ -889,6 +1037,8 @@ function DirectoryRooms({ query, onNotify }) {
   const [formData, setFormData] = useState({ gedung_id: '', nama_ruangan: '' })
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editForm, setEditForm] = useState({ id: '', gedung_id: '', nama_ruangan: '' })
 
   const fetchRooms = () => {
     setLoading(true)
@@ -922,6 +1072,23 @@ function DirectoryRooms({ query, onNotify }) {
     } finally {
       setSubmitting(false)
     }
+
+  }
+
+  const handleUpdate = async (e) => {
+    e.preventDefault()
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      await masterService.updateRoom(editForm.id, { gedung_id: Number(editForm.gedung_id), nama_ruangan: editForm.nama_ruangan })
+      setEditOpen(false)
+      onNotify('Data ruangan berhasil diperbarui!')
+      fetchRooms()
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Gagal memperbarui ruangan.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const handleDelete = async (id, name) => {
@@ -935,7 +1102,7 @@ function DirectoryRooms({ query, onNotify }) {
     }
   }
 
-  const filtered = rows.filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))
+  const filtered = rows.filter(r => matchesQuery(r, query))
 
   return (
     <>
@@ -965,6 +1132,9 @@ function DirectoryRooms({ query, onNotify }) {
                     <td className="px-4 py-3.5 text-xs text-slate-600">{row.gedung?.nama_gedung || '-'}</td>
                     <td className="px-4 py-3.5 text-[11px] text-slate-400">{row.created_at ? new Date(row.created_at).toLocaleDateString('id-ID') : '-'}</td>
                     <td className="px-4 py-3.5 text-right">
+                      <button onClick={() => { setEditForm({ id: row.id, gedung_id: String(row.gedung_id || row.gedung?.id || ''), nama_ruangan: row.nama_ruangan }); setErrorMsg(''); setEditOpen(true) }} title="Edit room" className="mr-2 rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600">
+                        <Settings2 size={15} />
+                      </button>
                       <button onClick={() => handleDelete(row.id, row.nama_ruangan)} title="Delete room" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
                         <Trash2 size={15} />
                       </button>
@@ -994,6 +1164,17 @@ function DirectoryRooms({ query, onNotify }) {
           </div>
         </form>
       </Modal>
+      <Modal open={editOpen} title="Edit Ruangan" onClose={() => setEditOpen(false)}>
+        {errorMsg && <div className="mb-4 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">{errorMsg}</div>}
+        <form onSubmit={handleUpdate} className="space-y-4">
+          <SelectField label="Gedung" value={editForm.gedung_id} onChange={e => setEditForm({ ...editForm, gedung_id: e.target.value })} options={buildings.map(b => ({ value: b.id, label: b.nama_gedung }))} />
+          <TextField label="Nama Ruangan" value={editForm.nama_ruangan} onChange={e => setEditForm({ ...editForm, nama_ruangan: e.target.value })} required />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Perubahan</Button>
+          </div>
+        </form>
+      </Modal>
     </>
   )
 }
@@ -1006,6 +1187,10 @@ function DirectoryDevices({ query, onNotify }) {
   const [formData, setFormData] = useState({ ruangan_id: '', kode_aset: '', nama_perangkat: '', status: 'Bagus' })
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editForm, setEditForm] = useState({ id: '', ruangan_id: '', kode_aset: '', nama_perangkat: '', status: 'Bagus' })
+  const [detailOpen, setDetailOpen] = useState(false)
+  const [detail, setDetail] = useState(null)
 
   const fetchDevices = () => {
     setLoading(true)
@@ -1039,6 +1224,40 @@ function DirectoryDevices({ query, onNotify }) {
     } finally {
       setSubmitting(false)
     }
+
+  }
+
+  const handleUpdate = async (e) => {
+    e.preventDefault()
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      await masterService.updateDevice(editForm.id, {
+        ruangan_id: Number(editForm.ruangan_id),
+        kode_aset: editForm.kode_aset,
+        nama_perangkat: editForm.nama_perangkat,
+        status: editForm.status,
+      })
+      setEditOpen(false)
+      onNotify('Data perangkat berhasil diperbarui!')
+      fetchDevices()
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Gagal memperbarui perangkat.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const openDetail = async (id) => {
+    try {
+      const data = await masterService.getDevice(id)
+      if (data) {
+        setDetail(data)
+        setDetailOpen(true)
+      }
+    } catch (err) {
+      onNotify(err.response?.data?.message || 'Gagal memuat riwayat perangkat.')
+    }
   }
 
   const handleDelete = async (id, name) => {
@@ -1052,7 +1271,7 @@ function DirectoryDevices({ query, onNotify }) {
     }
   }
 
-  const filtered = rows.filter(r => JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))
+  const filtered = rows.filter(r => matchesQuery(r, query))
 
   return (
     <>
@@ -1085,6 +1304,12 @@ function DirectoryDevices({ query, onNotify }) {
                     </td>
                     <td className="px-4 py-3.5 text-xs"><Badge value={row.status} /></td>
                     <td className="px-4 py-3.5 text-right">
+                      <button onClick={() => openDetail(row.id)} title="Lihat riwayat" className="mr-2 rounded p-1 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600">
+                        <Eye size={15} />
+                      </button>
+                      <button onClick={() => { setEditForm({ id: row.id, ruangan_id: String(row.ruangan_id || row.ruangan?.id || ''), kode_aset: row.kode_aset, nama_perangkat: row.nama_perangkat, status: row.status }); setErrorMsg(''); setEditOpen(true) }} title="Edit device" className="mr-2 rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600">
+                        <Settings2 size={15} />
+                      </button>
                       <button onClick={() => handleDelete(row.id, row.nama_perangkat)} title="Delete device" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
                         <Trash2 size={15} />
                       </button>
@@ -1116,6 +1341,42 @@ function DirectoryDevices({ query, onNotify }) {
           </div>
         </form>
       </Modal>
+      <Modal open={editOpen} title="Edit Perangkat" onClose={() => setEditOpen(false)}>
+        {errorMsg && <div className="mb-4 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">{errorMsg}</div>}
+        <form onSubmit={handleUpdate} className="space-y-4">
+          <SelectField label="Ruangan" value={editForm.ruangan_id} onChange={e => setEditForm({ ...editForm, ruangan_id: e.target.value })} options={rooms.map(r => ({ value: r.id, label: `${r.nama_ruangan} · ${r.gedung?.nama_gedung || ''}` }))} />
+          <TextField label="Kode Aset" value={editForm.kode_aset} onChange={e => setEditForm({ ...editForm, kode_aset: e.target.value })} required />
+          <TextField label="Nama Perangkat" value={editForm.nama_perangkat} onChange={e => setEditForm({ ...editForm, nama_perangkat: e.target.value })} required />
+          <SelectField label="Status Kondisi" value={editForm.status} onChange={e => setEditForm({ ...editForm, status: e.target.value })} options={['Bagus', 'Rusak', 'Maintenance']} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Perubahan</Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={detailOpen} title={`Riwayat ${detail?.nama_perangkat || 'Perangkat'}`} onClose={() => setDetailOpen(false)}>
+        {detail && (
+          <div className="space-y-5">
+            <div>
+              <h3 className="mb-2 text-xs font-bold text-slate-700">Riwayat Pengaduan</h3>
+              {detail.riwayat_pengaduan?.length ? detail.riwayat_pengaduan.map(item => (
+                <div key={item.id} className="mb-2 rounded-lg bg-slate-50 p-3 text-[11px] text-slate-600">
+                  <b>#{item.id}</b> - {item.status} - {item.pelapor || '-'}<br />{item.deskripsi}
+                </div>
+              )) : <p className="text-xs text-slate-400">Belum ada pengaduan.</p>}
+            </div>
+            <div>
+              <h3 className="mb-2 text-xs font-bold text-slate-700">Riwayat Maintenance</h3>
+              {detail.riwayat_maintenance?.length ? detail.riwayat_maintenance.map(item => (
+                <div key={item.id} className="mb-2 rounded-lg bg-slate-50 p-3 text-[11px] text-slate-600">
+                  <b>#{item.id}</b> - {item.status} - {item.tanggal_jadwal ? new Date(item.tanggal_jadwal).toLocaleDateString('id-ID') : '-'}<br />
+                  {item.deskripsi_pekerjaan}<br />Catatan: {item.catatan_hasil || '-'}
+                </div>
+              )) : <p className="text-xs text-slate-400">Belum ada maintenance.</p>}
+            </div>
+          </div>
+        )}
+      </Modal>
     </>
   )
 }
@@ -1123,11 +1384,14 @@ function DirectoryDevices({ query, onNotify }) {
 // -------------------------------------------------------------
 // COMPLAINTS MANAGEMENT & TICKETING
 // -------------------------------------------------------------
-function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNotify, customTitle, customSubtitle, filterStatus }) {
+function ComplaintsPage({ role, query, history = false, onAdd, onNotify, customTitle, customSubtitle, filterStatus }) {
   const navigate = useNavigate()
   const [dataRows, setDataRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [statusFilter, setStatusFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [priorityFilter, setPriorityFilter] = useState('')
 
   const fetchComplaints = () => {
     setLoading(true)
@@ -1151,7 +1415,8 @@ function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNo
             location: locationStr,
             reporter: item.user?.name || 'Pelapor',
             assignee: item.teknisi?.name || 'Belum ditugaskan',
-            priority: parsePriority(item.deskripsi),
+            priority: priorityOf(item),
+            category: categoryOf(item),
             status: item.status || 'Menunggu',
             updated: dateStr,
             raw: item,
@@ -1171,12 +1436,17 @@ function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNo
 
   let rows = dataRows
   if (history) {
-    rows = rows.filter(item => ['Selesai', 'Resolved', 'Closed', 'Completed'].includes(item.status))
+    rows = rows.filter(item => item.status === 'Selesai')
   } else if (filterStatus) {
     rows = rows.filter(item => item.status === filterStatus)
   }
 
-  const filtered = rows.filter(row => JSON.stringify(row).toLowerCase().includes((query || '').toLowerCase()))
+  const filtered = rows.filter(row =>
+    matchesQuery(row, query) &&
+    (!statusFilter || row.status === statusFilter) &&
+    (!categoryFilter || row.category === categoryFilter) &&
+    (!priorityFilter || row.priority === priorityFilter))
+  const filterClass = 'rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 outline-none focus:border-blue-400'
 
   const pageEyebrow = history ? 'PAST REQUESTS' : 'SERVICE DESK'
   const pageTitle = customTitle || (history ? 'Request history' : 'Complaints')
@@ -1196,7 +1466,23 @@ function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNo
             <span className="text-xs font-semibold text-slate-600">Total data:</span>
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">{filtered.length} tiket</span>
           </div>
-          <Button variant="secondary" size="sm" onClick={fetchComplaints}>Refresh</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!history && !filterStatus && (
+              <select aria-label="Filter status" className={filterClass} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                <option value="">Semua status</option>
+                {['Menunggu', 'Diproses', 'Selesai'].map(v => <option key={v} value={v}>{v}</option>)}
+              </select>
+            )}
+            <select aria-label="Filter kategori" className={filterClass} value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+              <option value="">Semua kategori</option>
+              {CATEGORIES.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+            <select aria-label="Filter prioritas" className={filterClass} value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>
+              <option value="">Semua prioritas</option>
+              {PRIORITIES.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+            <Button variant="secondary" size="sm" onClick={fetchComplaints}>Refresh</Button>
+          </div>
         </div>
 
         {error && (
@@ -1224,7 +1510,7 @@ function ComplaintsPage({ role, currentUser, query, history = false, onAdd, onNo
   )
 }
 
-function ComplaintDetail({ role, currentUser, onNotify }) {
+function ComplaintDetail({ role, onNotify }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [complaint, setComplaint] = useState(null)
@@ -1235,19 +1521,24 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
   const [statusModal, setStatusModal] = useState(false)
   const [newStatus, setNewStatus] = useState('Diproses')
   const [techNotes, setTechNotes] = useState('')
+  const [inspectionModal, setInspectionModal] = useState(false)
+  const [repairModal, setRepairModal] = useState(false)
+  const [inspectionNotes, setInspectionNotes] = useState('')
+  const [repairNotes, setRepairNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [cancelModal, setCancelModal] = useState(false)
 
   const fetchDetail = () => {
     setLoading(true)
-    complaintService.getComplaints()
-      .then((list) => {
-        const found = (Array.isArray(list) ? list : []).find(item => String(item.id) === String(id))
+    complaintService.getComplaint(id)
+      .then((found) => {
         setComplaint(found || null)
         if (found) {
           setNewStatus(found.status === 'Menunggu' ? 'Diproses' : found.status)
           setTechNotes(found.catatan_teknisi || '')
         }
       })
+      .catch(() => setComplaint(null))
       .finally(() => setLoading(false))
   }
 
@@ -1294,6 +1585,54 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
     }
   }
 
+  const handleCancel = async () => {
+    setSubmitting(true)
+    try {
+      await complaintService.cancelComplaint(id)
+      onNotify('Pengaduan berhasil dibatalkan.')
+      navigate(`/${role}/complaints`)
+    } catch (err) {
+      onNotify(err.response?.data?.message || 'Gagal membatalkan pengaduan.')
+      setCancelModal(false)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleInspection = async (e) => {
+    e.preventDefault()
+    if (!inspectionNotes.trim()) return
+    setSubmitting(true)
+    try {
+      await complaintService.pemeriksaan(id, inspectionNotes.trim())
+      onNotify('Catatan pemeriksaan berhasil ditambahkan!')
+      setInspectionModal(false)
+      setInspectionNotes('')
+      fetchDetail()
+    } catch (err) {
+      alert(err.response?.data?.message || 'Gagal menyimpan catatan pemeriksaan.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleRepair = async (e) => {
+    e.preventDefault()
+    if (!repairNotes.trim()) return
+    setSubmitting(true)
+    try {
+      await complaintService.catatPerbaikan(id, repairNotes.trim())
+      onNotify('Catatan perbaikan berhasil ditambahkan!')
+      setRepairModal(false)
+      setRepairNotes('')
+      fetchDetail()
+    } catch (err) {
+      alert(err.response?.data?.message || 'Gagal menyimpan catatan perbaikan.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   if (loading) {
     return <div className="flex justify-center p-12"><div className="size-6 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" /></div>
   }
@@ -1307,6 +1646,7 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
     )
   }
 
+  const needsReason = role === 'admin' && complaint.status === 'Menunggu' && newStatus === 'Selesai'
   const perangkat = complaint.perangkat
   const ruangan = perangkat?.ruangan
   const gedung = ruangan?.gedung
@@ -1323,8 +1663,17 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
             {role === 'admin' && complaint.status !== 'Selesai' && (
               <Button onClick={() => setAssignModal(true)} icon={UserCheck}>Assign Teknisi</Button>
             )}
-            {(role === 'teknisi' || role === 'admin') && (
+            {(role === 'admin' || (role === 'teknisi' && complaint.status !== 'Selesai')) && (
               <Button onClick={() => setStatusModal(true)} icon={Wrench}>Ubah Status</Button>
+            )}
+            {role === 'user' && complaint.status === 'Menunggu' && (
+              <Button variant="secondary" onClick={() => setCancelModal(true)} icon={Trash2}>Batalkan Pengaduan</Button>
+            )}
+            {role === 'teknisi' && complaint.status !== 'Selesai' && (
+              <>
+                <Button variant="secondary" onClick={() => setInspectionModal(true)}>Catat Pemeriksaan</Button>
+                <Button variant="secondary" onClick={() => setRepairModal(true)}>Catat Perbaikan</Button>
+              </>
             )}
           </div>
         }
@@ -1347,6 +1696,13 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
             </p>
           </div>
 
+          {complaint.foto && (
+            <div className="mt-4">
+              <h3 className="text-xs font-bold text-slate-600">Foto Kerusakan:</h3>
+              <img src={complaint.foto} alt="Foto kerusakan" className="mt-1 max-h-72 rounded-lg border border-slate-200 object-contain" />
+            </div>
+          )}
+
           {complaint.catatan_teknisi && (
             <div className="mt-4">
               <h3 className="text-xs font-bold text-slate-600">Catatan Teknisi:</h3>
@@ -1357,6 +1713,8 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 text-xs">
+            <Detail label="Kategori" value={categoryOf(complaint)} />
+            <Detail label="Prioritas" value={priorityOf(complaint)} />
             <Detail label="Pelapor" value={complaint.user?.name || '-'} />
             <Detail label="Email Pelapor" value={complaint.user?.email || '-'} />
             <Detail label="Teknisi Ditugaskan" value={complaint.teknisi?.name || 'Belum ditugaskan'} />
@@ -1408,6 +1766,20 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
         </form>
       </Modal>
 
+      <Modal open={cancelModal} title="Batalkan Pengaduan" onClose={() => setCancelModal(false)}>
+        <div className="space-y-4">
+          <p className="text-xs leading-5 text-slate-600">
+            Pengaduan ini akan dihapus dan tidak bisa dikembalikan. Anda dapat membuat pengaduan baru kapan saja.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setCancelModal(false)}>Kembali</Button>
+            <button type="button" onClick={handleCancel} disabled={submitting} className="inline-flex items-center justify-center rounded-lg bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60">
+              {submitting ? 'Membatalkan...' : 'Ya, batalkan'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Modal Ubah Status */}
       <Modal open={statusModal} title="Perbarui Status & Catatan Pengerjaan" onClose={() => setStatusModal(false)}>
         <form onSubmit={handleUpdateStatus} className="space-y-4">
@@ -1418,7 +1790,8 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
             options={role === 'admin' ? ['Menunggu', 'Diproses', 'Selesai'] : ['Diproses', 'Selesai']}
           />
           <TextField
-            label="Catatan Pemeriksaan / Perbaikan Teknisi"
+            label={needsReason ? 'Alasan penutupan (wajib: laporan belum diproses)' : 'Catatan Pemeriksaan / Perbaikan Teknisi'}
+            required={needsReason}
             value={techNotes}
             onChange={e => setTechNotes(e.target.value)}
             placeholder="Jelaskan tindakan teknis, penggantian part, atau hasil pengujian..."
@@ -1427,6 +1800,38 @@ function ComplaintDetail({ role, currentUser, onNotify }) {
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" type="button" onClick={() => setStatusModal(false)}>Batal</Button>
             <Button type="submit" disabled={submitting}>{submitting ? 'Menyimpan...' : 'Simpan Status'}</Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={inspectionModal} title="Catatan Pemeriksaan" onClose={() => setInspectionModal(false)}>
+        <form onSubmit={handleInspection} className="space-y-4">
+          <TextField
+            label="Hasil Pemeriksaan"
+            value={inspectionNotes}
+            onChange={e => setInspectionNotes(e.target.value)}
+            placeholder="Tuliskan hasil pemeriksaan lapangan..."
+            multiline
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setInspectionModal(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Pemeriksaan</Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={repairModal} title="Catatan Perbaikan" onClose={() => setRepairModal(false)}>
+        <form onSubmit={handleRepair} className="space-y-4">
+          <TextField
+            label="Tindakan Perbaikan"
+            value={repairNotes}
+            onChange={e => setRepairNotes(e.target.value)}
+            placeholder="Tuliskan tindakan perbaikan dan pengujian..."
+            multiline
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setRepairModal(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Perbaikan</Button>
           </div>
         </form>
       </Modal>
@@ -1499,6 +1904,28 @@ function CreateComplaint({ onCreated }) {
   )
 }
 
+// Shrink in the browser so the photo stays well under the server's 1 MB limit
+function shrinkImage(file, maxSide = 1280) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(img.width * scale)
+      canvas.height = Math.round(img.height * scale)
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#fff' // JPEG has no transparency
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      URL.revokeObjectURL(url)
+      resolve(canvas.toDataURL('image/jpeg', 0.7))
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('unreadable image')) }
+    img.src = url
+  })
+}
+
 function ComplaintForm({ onCreated }) {
   const [devices, setDevices] = useState([])
   const [deviceId, setDeviceId] = useState('')
@@ -1506,6 +1933,8 @@ function ComplaintForm({ onCreated }) {
   const [category, setCategory] = useState('IT & AV equipment')
   const [priority, setPriority] = useState('Normal')
   const [description, setDescription] = useState('')
+  const [foto, setFoto] = useState('')
+  const [fotoError, setFotoError] = useState('')
   const [loadingDevices, setLoadingDevices] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
@@ -1517,11 +1946,27 @@ function ComplaintForm({ onCreated }) {
         setDevices(dList)
         if (dList.length > 0) setDeviceId(String(dList[0].id))
       })
-      .catch((err) => {
+      .catch(() => {
         setErrorMsg('Gagal memuat daftar perangkat. Pastikan koneksi backend aktif.')
       })
       .finally(() => setLoadingDevices(false))
   }, [])
+
+  const handleFoto = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    setFotoError('')
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setFotoError('Foto harus berupa JPG, PNG, atau WEBP.')
+      return
+    }
+    try {
+      setFoto(await shrinkImage(file))
+    } catch {
+      setFotoError('Foto tidak dapat dibaca. Coba file lain.')
+    }
+  }
 
   const submit = async (event) => {
     event.preventDefault()
@@ -1533,13 +1978,15 @@ function ComplaintForm({ onCreated }) {
     setSubmitting(true)
     setErrorMsg('')
 
-    // Susun deskripsi lengkap dengan kategori dan judul
-    const fullDescription = `[${category} | Prioritas: ${priority}] ${title.trim()}: ${description.trim()}`
+    const fullDescription = `${title.trim()}: ${description.trim()}`
 
     try {
       await complaintService.createComplaint({
         perangkat_id: Number(deviceId),
         deskripsi: fullDescription,
+        kategori: category,
+        prioritas: priority,
+        ...(foto && { foto }),
       })
       onCreated?.()
     } catch (err) {
@@ -1587,7 +2034,7 @@ function ComplaintForm({ onCreated }) {
           label="Kategori Fasilitas"
           value={category}
           onChange={e => setCategory(e.target.value)}
-          options={['IT & AV equipment', 'HVAC & ventilation', 'Electrical', 'Plumbing', 'Cleaning', 'Other']}
+          options={CATEGORIES}
         />
       </div>
 
@@ -1596,7 +2043,7 @@ function ComplaintForm({ onCreated }) {
           label="Tingkat Prioritas"
           value={priority}
           onChange={e => setPriority(e.target.value)}
-          options={['Normal', 'High', 'Urgent']}
+          options={PRIORITIES}
         />
       </div>
 
@@ -1609,6 +2056,19 @@ function ComplaintForm({ onCreated }) {
         required
       />
 
+      <div>
+        <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Foto Kerusakan (opsional)</span>
+        {foto ? (
+          <div className="flex items-start gap-3">
+            <img src={foto} alt="Pratinjau foto kerusakan" className="h-24 rounded-lg border border-slate-200 object-cover" />
+            <button type="button" onClick={() => setFoto('')} className="text-xs font-semibold text-rose-600 hover:underline">Hapus foto</button>
+          </div>
+        ) : (
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFoto} className="block w-full text-xs text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200" />
+        )}
+        {fotoError && <p className="mt-1 text-[11px] font-semibold text-rose-600">{fotoError}</p>}
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
         <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
           <AlertCircle size={13} /> Laporan darurat akan segera ditinjau oleh tim operasional.
@@ -1618,6 +2078,147 @@ function ComplaintForm({ onCreated }) {
         </Button>
       </div>
     </form>
+  )
+}
+
+function MaintenancePage({ role, query, onNotify }) {
+  const [rows, setRows] = useState([])
+  const [devices, setDevices] = useState([])
+  const [technicians, setTechnicians] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [recordOpen, setRecordOpen] = useState(false)
+  const [selected, setSelected] = useState(null)
+  const [form, setForm] = useState({ perangkat_id: '', teknisi_id: '', tanggal_jadwal: '', deskripsi_pekerjaan: '' })
+  const [result, setResult] = useState({ catatan_hasil: '', status: 'Selesai' })
+  const [errorMsg, setErrorMsg] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const fetchMaintenance = async () => {
+    setLoading(true)
+    try {
+      const data = await complaintService.getMaintenances()
+      setRows(Array.isArray(data) ? data : [])
+      if (role === 'admin') {
+        const [deviceData, techData] = await Promise.all([
+          masterService.getDevices(),
+          masterService.getUsers({ role: 'teknisi', per_page: 1000 }),
+        ])
+        setDevices(Array.isArray(deviceData) ? deviceData : [])
+        setTechnicians(Array.isArray(techData) ? techData : [])
+      }
+    } catch (err) {
+      onNotify(err.response?.data?.message || 'Gagal memuat maintenance')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { fetchMaintenance() }, [role])
+
+  const handleCreate = async (e) => {
+    e.preventDefault()
+    setErrorMsg('')
+    setSubmitting(true)
+    try {
+      await complaintService.createMaintenance({
+        perangkat_id: Number(form.perangkat_id),
+        teknisi_id: Number(form.teknisi_id),
+        tanggal_jadwal: form.tanggal_jadwal,
+        deskripsi_pekerjaan: form.deskripsi_pekerjaan,
+      })
+      setCreateOpen(false)
+      setForm({ perangkat_id: '', teknisi_id: '', tanggal_jadwal: '', deskripsi_pekerjaan: '' })
+      onNotify('Jadwal maintenance berhasil dibuat!')
+      fetchMaintenance()
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Gagal menyimpan jadwal maintenance.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleRecord = async (e) => {
+    e.preventDefault()
+    setSubmitting(true)
+    try {
+      await complaintService.catatMaintenance(selected.id, result)
+      setRecordOpen(false)
+      onNotify('Hasil maintenance berhasil dicatat!')
+      fetchMaintenance()
+    } catch (err) {
+      alert(err.response?.data?.message || 'Gagal mencatat hasil maintenance.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const filtered = rows.filter(row => matchesQuery(row, query))
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="OPERATIONS"
+        title="Maintenance"
+        subtitle="Kelola jadwal pemeliharaan dan catat hasil pekerjaan teknisi."
+        action={role === 'admin' ? <Button onClick={() => { setErrorMsg(''); setForm(f => ({ ...f, perangkat_id: f.perangkat_id || String(devices[0]?.id ?? ''), teknisi_id: f.teknisi_id || String(technicians[0]?.id ?? '') })); setCreateOpen(true) }} icon={Plus}>Buat Jadwal</Button> : null}
+      />
+      <Panel>
+        {loading ? (
+          <div className="flex justify-center p-12"><div className="size-6 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" /></div>
+        ) : (
+          <div className="table-wrap">
+            <table className="w-full text-left">
+              <thead><tr>{['Perangkat', 'Tanggal', 'Teknisi', 'Pekerjaan', 'Status', ''].map(label => (
+                <th key={label} className="bg-slate-50/70 px-4 py-3 text-[10px] font-bold uppercase tracking-[.7px] text-slate-400">{label}</th>
+              ))}</tr></thead>
+              <tbody>
+                {filtered.map(row => (
+                  <tr key={row.id} className="border-t border-slate-100">
+                    <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{row.perangkat?.nama_perangkat || '-'}</td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">{row.tanggal_jadwal ? new Date(row.tanggal_jadwal).toLocaleDateString('id-ID') : '-'}</td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">{row.teknisi?.name || '-'}</td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">{row.deskripsi_pekerjaan}</td>
+                    <td className="px-4 py-3.5"><Badge value={row.status} /></td>
+                    <td className="px-4 py-3.5 text-right">
+                      {role === 'teknisi' && row.status === 'Terjadwal' && (
+                        <Button size="sm" variant="secondary" onClick={() => { setSelected(row); setResult({ catatan_hasil: '', status: 'Selesai' }); setRecordOpen(true) }}>Catat Hasil</Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!filtered.length && <EmptyState title="Tidak ada jadwal maintenance" description="Belum ada jadwal pemeliharaan yang tercatat." />}
+          </div>
+        )}
+      </Panel>
+
+      <Modal open={createOpen} title="Buat Jadwal Maintenance" onClose={() => setCreateOpen(false)}>
+        {errorMsg && <div className="mb-4 rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">{errorMsg}</div>}
+        <form onSubmit={handleCreate} className="space-y-4">
+          <SelectField label="Perangkat" value={form.perangkat_id} onChange={e => setForm({ ...form, perangkat_id: e.target.value })} options={devices.map(d => ({ value: d.id, label: `${d.kode_aset} - ${d.nama_perangkat}` }))} />
+          <SelectField label="Teknisi" value={form.teknisi_id} onChange={e => setForm({ ...form, teknisi_id: e.target.value })} options={technicians.map(t => ({ value: t.id, label: `${t.name} (${t.email})` }))} />
+          <TextField label="Tanggal Jadwal (YYYY-MM-DD)" type="date" value={form.tanggal_jadwal} onChange={e => setForm({ ...form, tanggal_jadwal: e.target.value })} required />
+          <TextField label="Deskripsi Pekerjaan" value={form.deskripsi_pekerjaan} onChange={e => setForm({ ...form, deskripsi_pekerjaan: e.target.value })} multiline required />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setCreateOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Jadwal</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={recordOpen} title="Catat Hasil Maintenance" onClose={() => setRecordOpen(false)}>
+        <form onSubmit={handleRecord} className="space-y-4">
+          <TextField label="Catatan Hasil" value={result.catatan_hasil} onChange={e => setResult({ ...result, catatan_hasil: e.target.value })} multiline required />
+          <SelectField label="Status" value={result.status} onChange={e => setResult({ ...result, status: e.target.value })} options={['Selesai']} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setRecordOpen(false)}>Batal</Button>
+            <Button type="submit" disabled={submitting}>Simpan Hasil</Button>
+          </div>
+        </form>
+      </Modal>
+    </>
   )
 }
 
@@ -1659,14 +2260,16 @@ function ReportsPage() {
       sanitizeCSV(c.status),
       sanitizeCSV(c.teknisi?.name || '-')
     ])
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
+    // Blob, not a data: URI, so a "#" in any value cannot cut the file off
+    const csvContent = [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
+    const url = URL.createObjectURL(new Blob([csvContent], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
+    link.setAttribute('href', url)
     link.setAttribute('download', `campuscare-laporan-${new Date().toISOString().slice(0, 10)}.csv`)
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
   }
 
   const total = stats?.total_pengaduan || complaints.length || 0

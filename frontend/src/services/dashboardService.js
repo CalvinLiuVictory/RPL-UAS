@@ -8,6 +8,10 @@ export const dashboardService = {
     const response = await api.get('/dashboard/stats');
     return response.data;
   },
+  getUpcomingMaintenance: async () => {
+    const response = await api.get('/dashboard/upcoming-maintenance');
+    return response.data;
+  },
 };
 
 export default dashboardService;

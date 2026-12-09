@@ -1,5 +1,28 @@
 import db from '../db.js';
 
+export async function upcomingMaintenance(req, res, next) {
+  try {
+    // Technicians only see their own schedule
+    const own = req.user.role === 'teknisi';
+    const result = await db.query(`
+      SELECT m.*, p.kode_aset, p.nama_perangkat,
+             r.nama_ruangan, g.nama_gedung
+      FROM maintenances m
+      JOIN perangkats p ON p.id = m.perangkat_id
+      LEFT JOIN ruangans r ON r.id = p.ruangan_id
+      LEFT JOIN gedungs g ON g.id = r.gedung_id
+      WHERE m.status = 'Terjadwal'
+        AND m.tanggal_jadwal >= CURRENT_DATE
+        AND m.tanggal_jadwal <= CURRENT_DATE + INTERVAL '7 days'
+        ${own ? 'AND m.teknisi_id = $1' : ''}
+      ORDER BY m.tanggal_jadwal ASC
+    `, own ? [req.user.id] : []);
+    return res.status(200).json(result.rows);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function stats(req, res, next) {
   try {
     const user = req.user;

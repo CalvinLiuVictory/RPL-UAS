@@ -6,7 +6,11 @@ const storeMaintenanceSchema = z.object({
   perangkat_id: z.union([z.number(), z.string()]).transform(val => Number(val)),
   teknisi_id: z.union([z.number(), z.string()]).transform(val => Number(val)),
   tanggal_jadwal: z.string({ required_error: 'The tanggal jadwal field is required.' })
-    .min(1, 'The tanggal jadwal field is required.'),
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD.')
+    .refine((value) => {
+      const parsed = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    }, 'Tanggal jadwal tidak valid.'),
   deskripsi_pekerjaan: z.string({ required_error: 'The deskripsi pekerjaan field is required.' })
     .min(1, 'The deskripsi pekerjaan field is required.'),
 });
@@ -194,6 +198,9 @@ export async function catatMaintenance(req, res, next) {
     }
 
     const currentMaintenance = checkRes.rows[0];
+    if (currentMaintenance.status === 'Selesai') {
+      throw new HttpError(422, 'Maintenance yang sudah Selesai tidak dapat diubah.');
+    }
 
     await client.query('BEGIN');
 
@@ -205,15 +212,20 @@ export async function catatMaintenance(req, res, next) {
       [validated.catatan_hasil, validated.status, id]
     );
 
-    // Jika status sudah Selesai, kembalikan status perangkat ke 'Bagus' jika tidak ada komplain aktif
+    // Jika status sudah Selesai dan tidak ada jadwal lain, perangkat menjadi Rusak jika masih ada komplain aktif, selain itu Bagus
     if (validated.status === 'Selesai') {
       const activeComplaints = await client.query(
         `SELECT id FROM pengaduans WHERE perangkat_id = $1 AND status IN ('Menunggu', 'Diproses')`,
         [currentMaintenance.perangkat_id]
       );
-      if (activeComplaints.rows.length === 0) {
+      const otherScheduled = await client.query(
+        `SELECT id FROM maintenances
+         WHERE perangkat_id = $1 AND id != $2 AND status = 'Terjadwal'`,
+        [currentMaintenance.perangkat_id, id]
+      );
+      if (otherScheduled.rows.length === 0) {
         await client.query('UPDATE perangkats SET status = $1, updated_at = NOW() WHERE id = $2', [
-          'Bagus',
+          activeComplaints.rows.length > 0 ? 'Rusak' : 'Bagus',
           currentMaintenance.perangkat_id,
         ]);
       }

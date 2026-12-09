@@ -9,13 +9,25 @@ export const complaintService = {
     const response = await api.get('/pengaduan', { params });
     return response.data;
   },
+  getComplaint: async (id) => {
+    const response = await api.get(`/pengaduan/${id}`);
+    return response.data;
+  },
 
   /**
    * Membuat pengaduan baru (POST /pengaduan)
-   * data: { perangkat_id, deskripsi }
+   * data: { perangkat_id, deskripsi, kategori?, prioritas?, foto? }
    */
   createComplaint: async (data) => {
     const response = await api.post('/pengaduan', data);
+    return response.data;
+  },
+
+  /**
+   * Pelapor membatalkan pengaduannya sendiri yang masih Menunggu (DELETE /pengaduan/{id})
+   */
+  cancelComplaint: async (id) => {
+    const response = await api.delete(`/pengaduan/${id}`);
     return response.data;
   },
 
@@ -92,7 +104,9 @@ export const complaintService = {
 
 export const {
   getComplaints,
+  getComplaint,
   createComplaint,
+  cancelComplaint,
   assignTechnician,
   updateStatus,
   pemeriksaan,

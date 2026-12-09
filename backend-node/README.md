@@ -50,7 +50,7 @@ Tambahkan variabel lingkungan berikut di dashboard Vercel (**Settings** -> **Env
 | Nama Variabel | Contoh Nilai | Deskripsi |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres.[REF]:[PASSWORD]@[REGION].pooler.supabase.com:6543/postgres` | URL koneksi **Transaction Pooler** resmi Supabase (Mode Transaction, Port 6543) dari **Supabase Dashboard > Connect**. Gunakan username \`postgres.[REF]\` dan host \`*.pooler.supabase.com:6543\`. URL-encode karakter khusus di password (misal \`#\` menjadi \`%23\`). |
-| `FRONTEND_URL` | `https://rpl-uts.vercel.app` | URL origin frontend yang diizinkan CORS (pisahkan dengan koma jika lebih dari satu). |
+| `FRONTEND_URL` | `https://rpl-uts-frontend.vercel.app` | URL origin frontend yang diizinkan CORS (pisahkan dengan koma jika lebih dari satu). |
 | `NODE_ENV` | `production` | Mode produksi |
 | `TOKEN_TTL_MINUTES` | `1440` | Masa berlaku token (1440 menit = 24 jam) |
 | `DB_SSL_CA` | *(Opsional)* `-----BEGIN CERTIFICATE-----...` | Isi sertifikat CA root Supabase jika ingin verifikasi TLS ketat (`rejectUnauthorized: true`). |
@@ -83,7 +83,7 @@ Respons yang diharapkan:
 - Password diverifikasi dengan format Bcrypt `$2y$` sehingga seluruh pengguna lama dapat langsung login tanpa reset password.
 
 ### 2. Dual Rate Limiting Atomik
-- Rate limiting 5 kali percobaan gagal per menit per IP + email DAN 20 kali per menit per IP.
+- Rate limiting 5 kali percobaan gagal per menit per IP + email DAN 60 kali per menit per IP.
 - Menggunakan query atomik PostgreSQL `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` pada tabel `login_attempts` untuk mencegah race condition pada serverless multi-instance.
 - Mengembalikan header `Retry-After`.
 

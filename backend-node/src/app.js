@@ -39,6 +39,8 @@ app.use(
 );
 
 // Body parser with conservative payload limits
+// shortcut: photos travel as base64 in the JSON body, so /pengaduan gets 2mb before auth runs; move to object storage if photos grow
+app.use('/api/pengaduan', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { monthlyActivity, categoryShare, parsePriority } from '../src/services/chartData.js'
+import { monthlyActivity, categoryShare, parsePriority, priorityOf } from '../src/services/chartData.js'
 
 const now = new Date(2026, 2, 15) // Maret 2026
 
@@ -32,4 +32,18 @@ test('parsePriority reads the form prefix, defaults to Normal', () => {
   assert.equal(parsePriority('[Electrical | Prioritas: Urgent] Lampu: mati'), 'Urgent')
   assert.equal(parsePriority('tanpa awalan Prioritas: High'), 'Normal')
   assert.equal(parsePriority(undefined), 'Normal')
+})
+
+test('categoryShare prefers the kategori column over the deskripsi prefix', () => {
+  const rows = [
+    { kategori: 'Plumbing', deskripsi: 'Keran: bocor' },
+    { kategori: 'Plumbing', deskripsi: '[Electrical | Prioritas: High] Lampu: mati' },
+  ]
+  assert.deepEqual(categoryShare(rows), [['Plumbing', 100]])
+})
+
+test('priorityOf prefers the prioritas column, then the prefix, then Normal', () => {
+  assert.equal(priorityOf({ prioritas: 'Urgent', deskripsi: '[X | Prioritas: High] a: b' }), 'Urgent')
+  assert.equal(priorityOf({ deskripsi: '[X | Prioritas: High] a: b' }), 'High')
+  assert.equal(priorityOf({ deskripsi: 'a: b' }), 'Normal')
 })

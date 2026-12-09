@@ -19,9 +19,9 @@ Frontend (`cd frontend`):
 
 There is no test runner for the backend and no single-test filter. Each file in `backend-node/test/` is a standalone script run with `node test/<file>.js`.
 
-**Check a test's target before running it.** `run_security_suite.js`, `fase5_suite.js` and `test_item5_vercel.js` connect straight to the database in `DATABASE_URL` and insert, update and delete rows. The last two also drive the production Vercel URLs. `scripts/fase1_cleanup.js` deletes data. Ask the user before running any of these. Git history still contains an old production connection string; never reuse or copy it.
+**Check a test's target before running it.** `run_security_suite.js` connects straight to the database in `DATABASE_URL` and inserts, updates and deletes rows. Ask the user before running it. Git history still contains an old production connection string; never reuse or copy it.
 
-The browser tests import `puppeteer-core`, which is not in `package.json`, and expect Chrome at `/usr/bin/google-chrome-stable`.
+The production frontend is `https://rpl-uts-frontend.vercel.app`, the API `https://backend-node-weld.vercel.app/api`.
 
 ## Backend architecture
 
@@ -35,7 +35,10 @@ The browser tests import `puppeteer-core`, which is not in `package.json`, and e
 ### Domain rules spread across controllers
 
 - `perangkats.status` is derived state: a new complaint sets `Rusak`, scheduling maintenance sets `Maintenance`, and it returns to `Bagus` only on completion when nothing else is still active.
-- Complaint status is `Menunggu` → `Diproses` → `Selesai`. Skipping straight to `Selesai` is rejected, and only an admin can reopen a finished one.
+- Complaint status is `Menunggu` → `Diproses` → `Selesai`; there is no `Ditolak` (the lecturer rejected it). Skipping straight to `Selesai` is rejected, except that an admin may close an invalid report from `Menunggu` if a note is given. Only an admin can reopen a `Selesai` ticket. `Selesai` blocks reassignment and inspection.
+- A reporter can cancel (delete) their own `Menunggu` complaint with `DELETE /pengaduan/:id`; `refreshDeviceStatus` in `pengaduanController.js` recomputes the device status.
+- `pengaduans` has `kategori`, `prioritas` and `foto` columns. Older rows only carry the `[Category | Prioritas: X]` prefix in `deskripsi`, so the frontend falls back to it (`services/chartData.js`). `foto` is a base64 data URL (jpeg/png/webp, about 1 MB max, shrunk in the browser); only `GET /pengaduan/:id` returns it. `db/revisi_2026_12.sql` adds the columns and closes old `Ditolak` rows; it has not been applied to Supabase.
+- `PUT /me/password` lets any role change their own password and signs out their other sessions.
 - One active complaint per user and device, enforced by an app check and the partial unique index `idx_pengaduans_active_user_device`.
 
 ## Frontend architecture
@@ -43,9 +46,10 @@ The browser tests import `puppeteer-core`, which is not in `package.json`, and e
 - Nearly all UI is in `src/App.jsx`: routing, role navigation, every page. Shared primitives are in `src/components/UI.jsx`.
 - Routes are `/:role/*`. `technician` is a URL alias that redirects to `teknisi`.
 - All HTTP goes through `src/services/*.js` on the shared axios instance in `services/api.js`, which attaches the token from `localStorage` and redirects to `/login` on 401.
-- `context/AuthContext.jsx` and `data/mockData.js` are not imported anywhere; auth state lives in `App`.
-- Dashboard charts are computed in `services/chartData.js` from the role-filtered `/pengaduan` list; the category comes from the `[Category | Prioritas: X]` prefix of `deskripsi`. Test: `node --test test/chartData.test.js`.
-- Maintenance endpoints and service functions exist but `App.jsx` has no maintenance page.
+- Auth state lives in `App`; there is no context provider.
+- Dashboard charts are computed in `services/chartData.js` from the role-filtered `/pengaduan` list; the category comes from the `kategori` column (older rows: the `[Category | Prioritas: X]` prefix of `deskripsi`). Test: `node --test test/chartData.test.js`.
+- `MaintenancePage` serves admin (create schedules) and teknisi (record results). Admin and teknisi dashboards pop up a reminder for schedules in the next 7 days; teknisi see only their own.
+- `GET /perangkats/:id` returns complaint and maintenance history to admins only.
 
 ## Deployment and config
 

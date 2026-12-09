@@ -29,7 +29,8 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
-    if (error.response && error.response.status === 401) {
+    // A 401 from /login is a wrong password, not an expired session
+    if (error.response && error.response.status === 401 && error.config?.url !== '/login') {
       // Bersihkan session tersimpan jika 401
       localStorage.removeItem('token');
       localStorage.removeItem('user');

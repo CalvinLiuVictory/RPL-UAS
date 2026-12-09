@@ -149,8 +149,34 @@ export async function show(req, res, next) {
     if (result.rows.length === 0) {
       throw new HttpError(404, 'Perangkat tidak ditemukan');
     }
+    if (req.user.role !== 'admin') {
+      return res.status(200).json(result.rows[0]);
+    }
 
-    return res.status(200).json(result.rows[0]);
+    const [complaints, maintenances] = await Promise.all([
+      db.query(`
+        SELECT p.id, p.status, p.deskripsi, p.created_at, p.updated_at,
+               u.name AS pelapor, t.name AS teknisi
+        FROM pengaduans p
+        LEFT JOIN users u ON u.id = p.user_id
+        LEFT JOIN users t ON t.id = p.teknisi_id
+        WHERE p.perangkat_id = $1
+        ORDER BY p.created_at DESC
+      `, [id]),
+      db.query(`
+        SELECT m.id, m.status, m.tanggal_jadwal, m.deskripsi_pekerjaan,
+               m.catatan_hasil, m.created_at, m.updated_at, u.name AS teknisi
+        FROM maintenances m
+        LEFT JOIN users u ON u.id = m.teknisi_id
+        WHERE m.perangkat_id = $1
+        ORDER BY m.tanggal_jadwal DESC
+      `, [id]),
+    ]);
+    return res.status(200).json({
+      ...result.rows[0],
+      riwayat_pengaduan: complaints.rows,
+      riwayat_maintenance: maintenances.rows,
+    });
   } catch (err) {
     next(err);
   }
@@ -247,6 +273,16 @@ export async function destroy(req, res, next) {
     if (complaintCountResult.rows[0].count > 0) {
       return res.status(422).json({
         message: 'Perangkat tidak dapat dihapus karena masih memiliki riwayat pengaduan terkait.',
+      });
+    }
+
+    const maintenanceCountResult = await db.query(
+      'SELECT COUNT(*)::int as count FROM maintenances WHERE perangkat_id = $1',
+      [id]
+    );
+    if (maintenanceCountResult.rows[0].count > 0) {
+      return res.status(422).json({
+        message: 'Perangkat tidak dapat dihapus karena masih memiliki riwayat maintenance terkait.',
       });
     }
 

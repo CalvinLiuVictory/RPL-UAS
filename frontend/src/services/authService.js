@@ -43,6 +43,17 @@ export const authService = {
   },
 
   /**
+   * Ganti password sendiri (PUT /api/me/password); sesi di perangkat lain otomatis keluar
+   */
+  changePassword: async (passwordLama, passwordBaru) => {
+    const response = await api.put('/me/password', {
+      password_lama: passwordLama,
+      password_baru: passwordBaru,
+    });
+    return response.data;
+  },
+
+  /**
    * Mengambil sesi user dari penyimpanan lokal
    */
   getCurrentUser: () => {

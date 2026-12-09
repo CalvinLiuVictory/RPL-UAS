@@ -4,12 +4,14 @@ Sistem Manajemen Pengaduan & Pemeliharaan Fasilitas Kampus terintegrasi (Operati
 
 ## 1. Arsitektur Sistem
 
-- **Frontend:** React 19 + Vite SPA (dideploy di Vercel: `https://rpl-uts.vercel.app`)
+- **Frontend:** React 19 + Vite SPA (dideploy di Vercel: `https://rpl-uts-frontend.vercel.app`)
 - **Backend:** Node.js Express (ES Modules) Serverless (dideploy di Vercel: `https://backend-node-weld.vercel.app/api`)
 - **Database:** Supabase PostgreSQL (menjaga integritas skema dan relasi tanpa migrasi destruktif)
 - **Deployment Monorepo:** Vercel Multi-Project (`frontend` dan `backend-node`)
 
 ---
+
+Kebutuhan produk, aturan status, dan riwayat perubahan: [docs/PRD.md](docs/PRD.md).
 
 ## 2. Struktur Repositori
 
@@ -18,7 +20,7 @@ Sistem Manajemen Pengaduan & Pemeliharaan Fasilitas Kampus terintegrasi (Operati
 │   ├── api/index.js            # Vercel serverless entry point
 │   ├── src/                    # Controllers, middleware, database pool
 │   ├── db/schema.sql           # Skema lengkap Supabase PostgreSQL
-│   ├── test/                   # Test suite (contract test, security, UI verification)
+│   ├── test/                   # Test suite (contract test, security)
 │   └── vercel.json             # Konfigurasi rewrite serverless
 ├── frontend/                   # React Vite SPA Frontend
 │   ├── src/                    # Components, pages, services API
@@ -77,8 +79,8 @@ npm run dev
   cd backend-node
   API_URL=https://backend-node-weld.vercel.app/api node test/run_security_suite.js
   ```
-- **Browser Headless & Production UI Verification:**
+- **Grafik & Priority Dashboard:**
   ```bash
-  cd backend-node
-  node test/fase5_suite.js
+  cd frontend
+  node --test test/chartData.test.js
   ```

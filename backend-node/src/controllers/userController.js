@@ -26,8 +26,8 @@ const updateUserSchema = z.object({
 export async function index(req, res, next) {
   try {
     const role = req.query.role;
-    const page = Math.max(1, parseInt(req.query.page || '1', 10));
-    const perPage = Math.max(1, parseInt(req.query.per_page || '10', 10));
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const perPage = Math.max(1, parseInt(req.query.per_page, 10) || 10);
     const offset = (page - 1) * perPage;
 
     let countQuery = 'SELECT COUNT(*)::int as total FROM users';
@@ -168,6 +168,9 @@ export async function update(req, res, next) {
     }
 
     const current = checkUser.rows[0];
+    if (Number(id) === Number(req.user.id) && validated.role && validated.role !== current.role) {
+      throw new HttpError(422, 'Anda tidak dapat mengubah role akun Anda sendiri.');
+    }
     const name = validated.name ?? current.name;
     const email = validated.email ?? current.email;
     const role = validated.role ?? current.role;

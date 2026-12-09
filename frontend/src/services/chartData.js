@@ -14,18 +14,26 @@ export function monthlyActivity(complaints, now = new Date()) {
   return rows
 }
 
+export function parsePriority(deskripsi) {
+  return deskripsi?.match(/^\[[^\]]*\|\s*Prioritas:\s*([^\]]+)\]/)?.[1].trim() || 'Normal'
+}
+
+// New rows carry kategori/prioritas columns; older rows only have the "[Category | Prioritas: X] ..." prefix in deskripsi
+export function categoryOf(item) {
+  return item.kategori || item.deskripsi?.match(/^\[([^|\]]+)\|/)?.[1].trim() || 'Other'
+}
+
+export function priorityOf(item) {
+  return item.prioritas || parsePriority(item.deskripsi)
+}
+
 export function categoryShare(complaints) {
   const totals = {}
   for (const item of complaints) {
-    // The complaint form stores the category as "[Category | Prioritas: X] ..." in deskripsi
-    const category = item.deskripsi?.match(/^\[([^|\]]+)\|/)?.[1].trim() || 'Other'
+    const category = categoryOf(item)
     totals[category] = (totals[category] || 0) + 1
   }
   return Object.entries(totals)
     .sort((a, b) => b[1] - a[1])
     .map(([label, total]) => [label, Math.round((total / complaints.length) * 100)])
-}
-
-export function parsePriority(deskripsi) {
-  return deskripsi?.match(/^\[[^\]]*\|\s*Prioritas:\s*([^\]]+)\]/)?.[1].trim() || 'Normal'
 }

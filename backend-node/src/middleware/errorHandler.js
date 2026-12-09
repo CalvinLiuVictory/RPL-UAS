@@ -43,6 +43,16 @@ export function errorHandler(err, req, res, next) {
     return res.status(err.status).json(payload);
   }
 
+  // Malformed or oversized request body (body-parser)
+  if (err.type && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ message: 'Body request tidak valid.' });
+  }
+
+  // Postgres rejecting the client's value: too long, wrong number, wrong type, bad date
+  if (['22001', '22003', '22P02', '22007', '22008'].includes(err.code)) {
+    return res.status(422).json({ message: 'Data yang dikirim tidak valid atau terlalu panjang.' });
+  }
+
   // Centralized 500 error: only {"message": "Server Error"} without stack trace
   console.error('[Unhandled Server Error]:', err.message);
   return res.status(500).json({ message: 'Server Error' });

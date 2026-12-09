@@ -91,8 +91,8 @@ async function runTests() {
   const outA2a = execSync(curlA2a).toString();
   console.log(outA2a);
 
-  console.log('--- 2b. Origin Resmi: https://rpl-uts.vercel.app ---');
-  const curlA2b = `curl -s -i -X OPTIONS ${API_BASE}/health -H "Origin: https://rpl-uts.vercel.app" -H "Access-Control-Request-Method: GET"`;
+  console.log('--- 2b. Origin Resmi: https://rpl-uts-frontend.vercel.app ---');
+  const curlA2b = `curl -s -i -X OPTIONS ${API_BASE}/health -H "Origin: https://rpl-uts-frontend.vercel.app" -H "Access-Control-Request-Method: GET"`;
   const outA2b = execSync(curlA2b).toString();
   console.log(outA2b);
 

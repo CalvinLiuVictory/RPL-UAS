@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS pengaduans (
   status CHARACTER VARYING(255) NOT NULL DEFAULT 'Menunggu'::character varying,
   teknisi_id BIGINT,
   catatan_teknisi TEXT,
+  kategori CHARACTER VARYING(100),
+  prioritas CHARACTER VARYING(20),
+  foto TEXT,
   created_at TIMESTAMP WITHOUT TIME ZONE,
   updated_at TIMESTAMP WITHOUT TIME ZONE,
   PRIMARY KEY (id)

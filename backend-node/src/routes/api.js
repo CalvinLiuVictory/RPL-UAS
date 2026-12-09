@@ -40,6 +40,7 @@ router.post('/login', loginRateLimiter, authController.login);
 // Auth & Dashboard
 router.post('/logout', auth, authController.logout);
 router.get('/me', auth, authController.me);
+router.put('/me/password', auth, authController.gantiPassword);
 
 router.get('/dashboard', auth, (req, res) => {
   res.status(200).json({
@@ -49,6 +50,7 @@ router.get('/dashboard', auth, (req, res) => {
 });
 
 router.get('/dashboard/stats', auth, dashboardController.stats);
+router.get('/dashboard/upcoming-maintenance', fieldWorkers, dashboardController.upcomingMaintenance);
 
 // Akses baca perangkat & ruangan untuk seluruh user terautentikasi (dropdown komplain)
 router.get('/perangkats', auth, perangkatController.index);
@@ -95,6 +97,7 @@ router.post('/maintenance', adminOnly, maintenanceController.store);
 // KHUSUS USER / PELAPOR
 // ==========================================
 router.post('/pengaduan', userOnly, pengaduanController.store);
+router.delete('/pengaduan/:id', userOnly, pengaduanController.batalkan);
 
 // ==========================================
 // KHUSUS TEKNISI & ADMIN (Pekerjaan Lapangan)
