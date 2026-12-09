@@ -1,7 +1,7 @@
 # PRD CampusCare
 
 Product Requirements Document untuk CampusCare, sistem pengaduan dan pemeliharaan fasilitas kampus.
-Isinya mengikuti kode di repositori ini (cabang `fix/uas-bugs`), bukan dokumen kuliah. Bila kode berubah, dokumen ini ikut diperbarui.
+Isinya mengikuti kode di repositori ini (cabang `master`), bukan dokumen kuliah. Bila kode berubah, dokumen ini ikut diperbarui.
 
 ## 1. Ringkasan
 
@@ -71,7 +71,7 @@ registrasi mandiri, integrasi sistem aset kampus, penyimpanan foto di layanan te
 | NFR-06 | Waktu respons API rata-rata di bawah 3 detik | Target, belum diukur |
 | NFR-07 | Foto hanya JPG, PNG, WEBP, maksimal sekitar 1 MB setelah dikecilkan di browser; SVG ditolak | Dipenuhi |
 | NFR-08 | Koneksi ke database memakai SSL. Sertifikat server diverifikasi bila `DB_SSL_CA` diisi | Sebagian |
-| NFR-09 | Aplikasi berjalan di Vercel (frontend dan backend) dengan Supabase PostgreSQL | Versi online belum memuat revisi terbaru |
+| NFR-09 | Aplikasi berjalan di Vercel (frontend dan backend) dengan Supabase PostgreSQL | Dipenuhi; revisi 9 Des 2026 sudah di-deploy |
 
 ## 6. Aturan status pengaduan
 
@@ -115,10 +115,11 @@ Delapan tabel: `users`, `gedungs`, `ruangans`, `perangkats`, `pengaduans`, `main
 | 9 Des 2026 | Pelapor dapat membatalkan pengaduan (FR-08) | Pelapor salah memilih perangkat atau sudah teratasi |
 | 9 Des 2026 | Ganti password sendiri untuk semua peran (FR-02) | Password awal dibuat admin |
 | 9 Des 2026 | Filter daftar pengaduan; pencarian hanya mencocokkan isi data (FR-10) | Pencarian lama ikut mencocokkan nama kolom |
+| 9 Des 2026 | Database produksi diselaraskan: tabel bernama tunggal diganti jamak, kolom baru ditambah (`backend-node/db/produksi_rename_tabel.sql`); backend dan frontend di-deploy ke Vercel | Nama tabel produksi tidak sama dengan kode, sehingga backend produksi lama gagal membaca tabel |
 
 ## 9. Belum dikerjakan
 
 - Ukur waktu respons API (NFR-06).
-- Terapkan `revisi_2026_12.sql` ke Supabase lalu deploy; keduanya butuh keputusan tim.
+- Uji login dan seluruh fitur di situs produksi dengan akun asli (baru koneksi database yang terverifikasi).
 - Ganti password akun demo di produksi; password awal tertulis di repositori dan laporan.
 - Isi `DB_SSL_CA` agar sertifikat database diverifikasi (NFR-08).
